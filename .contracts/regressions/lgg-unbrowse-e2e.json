@@ -1,0 +1,17 @@
+{
+  "claim": "legends-geogrid live Maps scan, page branding fetch, and doctor verified via local unbrowse-node",
+  "test": [
+    "python3.12",
+    ".contracts/regressions/check_live_e2e.py"
+  ],
+  "on": [
+    "contract.tick"
+  ],
+  "role": "execution",
+  "against": "1527de27",
+  "qualified": {
+    "at": "2026-12-06T14:48:02.830991+00:00",
+    "by": "pre-work",
+    "exit": 1
+  }
+}

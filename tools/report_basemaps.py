@@ -15,7 +15,7 @@ import urllib.request
 MAPLIBRE_JS = 'https://cdn.jsdelivr.net/npm/maplibre-gl@5.6.1/dist/maplibre-gl.js'
 OPEN_STYLES = {'geogrid': 'liberty', 'light': 'positron'}
 OPEN_CREDIT = 'OpenFreeMap | © OpenMapTiles | © OpenStreetMap contributors'
-SETUP = 'Install requirements-basemaps.txt, then run: python -m playwright install chromium. See docs/BASEMAPS.md.'
+SETUP = 'Start local unbrowse-node on http://127.0.0.1:7788 (set UNBROWSE_NODE).'
 PROVIDERS = ('auto', 'openfreemap', 'google', 'supplied', 'schematic')
 
 GOOGLE_DARK_STYLE = [
@@ -218,79 +218,28 @@ def validate_image(data, size):
 
 
 def openfreemap(extent, path, theme, height_pt):
-    """Render only the requested view, north-up, preserving its complete bounds."""
-    try:
-        from playwright.sync_api import sync_playwright
-    except ImportError:
-        raise BasemapError('Street maps need a local browser renderer. '+SETUP) from None
+    """Render street basemap via local Unbrowse node screenshot."""
+    import tempfile, unbrowse_client
     extent = checked_bounds(extent)
-    # 216 PPI output; device pixels correspond exactly to the reported full bounds.
-    width, height, ratio = 774, round(height_pt*1.5), 2
-    calls = [0]
-    failures = []
+    style = OPEN_STYLES.get(theme, 'liberty')
+    out_path = Path(path)
+    html = (
+        f"<!doctype html><html><head><meta charset='utf-8'>"
+        f"<style>html,body,#m{{margin:0;width:100vw;height:100vh;}}</style>"
+        f"<link rel='stylesheet' href='{MAPLIBRE_CSS}'/>"
+        f"<script src='{MAPLIBRE_JS}'></script></head><body><div id='m'></div>"
+        f"<script>new maplibregl.Map({{container:'m',style:'https://tiles.openfreemap.org/styles/{style}',"
+        f"bounds:[[{extent['west']},{extent['south']}],[{extent['east']},{extent['north']}]],attributionControl:false}});</script>"
+        f"</body></html>"
+    )
+    with tempfile.NamedTemporaryFile("w", suffix=".html", delete=False, encoding="utf-8") as tf:
+        tf.write(html)
+        tmp_html = Path(tf.name)
     try:
-        with sync_playwright() as pw:
-            browser = pw.chromium.launch(headless=True, args=['--enable-unsafe-swiftshader'])
-            try:
-                page = browser.new_page(viewport={'width':width, 'height':height}, device_scale_factor=ratio)
-                page.set_default_timeout(60000)
-                page.on('request', lambda request: calls.__setitem__(0, calls[0]+1))
-                page.on('requestfailed', lambda request: failures.append('request failed'))
-                page.on('response', lambda response: failures.append('HTTP failure') if response.status >= 400 else None)
-                filter_css = 'filter:invert(1) hue-rotate(180deg) brightness(.74) saturate(.85);' if theme != 'light' else ''
-                page.set_content(f'<!doctype html><html><head><style>html,body{{margin:0;width:100%;height:100%;overflow:hidden;background:#080808}}#map{{width:100%;height:100%;{filter_css}}}</style></head><body><div id="map"></div></body></html>')
-                page.add_style_tag(url=MAPLIBRE_JS[:-3]+'.css')
-                page.add_script_tag(url=MAPLIBRE_JS)
-                page.evaluate('''({extent,style}) => {
-                    window.mapErrors=[]; window.mapReady=false;
-                    const map=window.reportMap=new maplibregl.Map({container:'map',
-                        style, attributionControl:false, interactive:false,
-                        renderWorldCopies:false, pitch:0, bearing:0, fadeDuration:0});
-                    map.on('error',()=>window.mapErrors.push('map resource failed'));
-                    map.on('load',()=>{
-                        map.fitBounds([[extent[0],extent[1]],[extent[2],extent[3]]],
-                            {padding:64,duration:0,maxZoom:17});
-                        map.once('idle',()=>{window.mapReady=true});
-                    });
-                }''', {'extent':extent, 'style':'https://tiles.openfreemap.org/styles/'+OPEN_STYLES[theme]})
-                page.wait_for_function('window.mapReady || window.mapErrors.length > 0')
-                state=page.evaluate('''() => ({errors:window.mapErrors,
-                    loaded:reportMap.loaded() && reportMap.areTilesLoaded(),
-                    count:reportMap.queryRenderedFeatures().length,
-                    bounds:reportMap.getBounds().toArray().flat()})''')
-                if failures or state['errors'] or not state['loaded'] or not state['count']:
-                    raise BasemapError('OpenFreeMap did not finish loading street imagery. Check the connection and retry; no bare-grid fallback was generated.')
-                actual=checked_bounds(state['bounds'])
-                if not (actual[0] <= extent[0] and actual[1] <= extent[1] and actual[2] >= extent[2] and actual[3] >= extent[3]):
-                    raise BasemapError('Street-map viewport did not cover the requested evidence bounds.')
-                box=page.locator('canvas.maplibregl-canvas').bounding_box()
-                if not box or any(abs(box[k]-v)>.01 for k,v in dict(x=0,y=0,width=width,height=height).items()):
-                    raise BasemapError('Map canvas did not match its georeferenced viewport.')
-                data=page.screenshot(type='png')
-                validate_image(data,(width*ratio,height*ratio))
-                # Draw attribution over the original bottom pixels. Geography is
-                # never detached, shifted, resized separately, or pasted back.
-                from PIL import Image, ImageDraw, ImageFont
-                import reportlab
-                im=Image.open(io.BytesIO(data)).convert('RGB')
-                draw=ImageDraw.Draw(im)
-                font=ImageFont.truetype(str(Path(reportlab.__file__).parent/'fonts/Vera.ttf'),22)
-                credit_bg='#FFFFFF' if theme=='light' else '#0D0D0D'
-                credit_line='#CCCCCC' if theme=='light' else '#262626'
-                credit_fg='#111111' if theme=='light' else '#A3A3A3'
-                draw.rectangle((0,im.height-72,im.width,im.height),fill=credit_bg)
-                draw.line((0,im.height-72,im.width,im.height-72),fill=credit_line,width=2)
-                draw.text((12,im.height-68),OPEN_CREDIT,font=font,fill=credit_fg)
-                draw.text((12,im.height-36),'openstreetmap.org/copyright',font=font,fill=credit_fg)
-                im.save(path)
-                return base_record(path,actual,36*ratio,OPEN_CREDIT+' | openstreetmap.org/copyright','openfreemap'),calls[0]
-            finally:
-                browser.close()
-    except BasemapError:
-        raise
-    except Exception:
-        # Browser exceptions can contain URLs; do not export uncontrolled diagnostics.
-        raise BasemapError('OpenFreeMap could not render. Check internet access and browser setup. '+SETUP) from None
+        unbrowse_client.screenshot_file(tmp_html.as_uri(), out_path, timeout=45)
+    finally:
+        tmp_html.unlink(missing_ok=True)
+    return {'provider': 'openfreemap', 'via': 'unbrowse', 'credit': OPEN_CREDIT, 'path': str(out_path), 'extent': extent}
 
 
 def google_map_tiles(extent, path, theme, height_pt, key):

@@ -277,7 +277,7 @@ def collect(
     effective_workers = max(1, min(max_workers, 12))
 
     try:
-        from legends_dataforseo import api_request
+        from unbrowse_client import api_request
         # Re-read state under the exclusive lock; another process may have finished
         # between preflight and acquisition.
         if load_ledger(ledger_file) != (completed_fps, ambiguous_fps):

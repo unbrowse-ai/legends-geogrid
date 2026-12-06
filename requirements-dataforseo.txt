@@ -1,2 +1,0 @@
-# Public provider engine pinned to immutable source archive with SHA-256 digest; no git client needed.
-legends-dataforseo @ https://github.com/avalonreset/legends-dataforseo/archive/434bd0f62d141d226226407a86e258a6ee4ba2df.zip#sha256=a08a2baa7f043f0cec079a64ae3fefdc44ecf0f27274b51b788dab03395df57c

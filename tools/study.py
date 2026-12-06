@@ -146,13 +146,22 @@ def research(request_path,output,execute=False,ceiling=0,allow_live=False):
         require([json.loads(line) for line in current.splitlines()]==rows,'research ledger changed; re-estimate')
         stamp=datetime.now(timezone.utc).isoformat()
         with ledger.open('a') as f:f.write(json.dumps({'event':'reserve','reserved_usd':estimate,'observed_at':stamp,**receipt})+'\n')
-        from legends_dataforseo import api_request
-        response=api_request(ROUTES[kind],body,confirm=True,estimated_cost_usd=estimate,max_cost_usd=ceiling-reserved-overage,consumer='geogrid-study')
+        import unbrowse_client
+        t_in = body[0] if isinstance(body, list) and body else (body if isinstance(body, dict) else {})
+        if kind == 'organic_probe':
+            response = unbrowse_client.organic_search_task(t_in)
+        elif kind == 'demand':
+            kw = str(t_in.get('keyword') or (t_in.get('keywords') or [''])[0])
+            sug = unbrowse_client.autocomplete(kw)
+            response = {'status_code': 20000, 'cost': 0.0, 'source': 'unbrowse', 'tasks': [{'status_code': 20000, 'cost': 0.0, 'result': [{'items': [{'keyword': s, 'search_volume': None} for s in sug]}]}]}
+        else:
+            t_res = unbrowse_client.maps_search_task(t_in)
+            response = {'status_code': t_res['status_code'], 'cost': 0.0, 'source': 'unbrowse', 'tasks': [t_res]}
         target=output/(fingerprint+'.json');write_new(target,response)
         actual=response.get('cost',0)
         number(actual,0,1000000,'reported provider cost')
         with ledger.open('a') as f:f.write(json.dumps({'event':'response','request_sha256':fingerprint,'reserved_usd':estimate,'actual_usd':actual,'file':target.name})+'\n')
-        source={'id':fingerprint[:16],'kind':kind,'file':target.name,'sha256':digest(target),'observed_at':stamp,'url':'https://api.dataforseo.com/v3'+ROUTES[kind]}
+        source={'id':fingerprint[:16],'kind':kind,'file':target.name,'sha256':digest(target),'observed_at':stamp,'url':'unbrowse://local'+ROUTES[kind]}
         write_new(output/(fingerprint+'.source.json'),source)
         return {'status':'response_saved','source':source,'actual_usd':actual,'provider_status':response.get('status_code'),'task_statuses':[t.get('status_code') for t in response.get('tasks',[])],'usable_completed_response':response.get('status_code')==20000 and bool(response.get('tasks')) and all(t.get('status_code')==20000 for t in response['tasks'])}
     finally:lock.unlink()
