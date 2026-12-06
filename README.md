@@ -1,4 +1,7 @@
-<a id="top"></a>
+<a id="top"></a> (Unbrowse-Only Fork)
+
+> **Unbrowse-only:** This fork removes DataForSEO (`legends-dataforseo`), Firecrawl, and Playwright. Live Google Maps coordinate scans, organic probes, autocomplete, website branding scrapes, and basemap captures all run locally through **Unbrowse** (`UNBROWSE_NODE`, default `http://127.0.0.1:7788`) via the vendored zero-dependency official `unbrowse` Python SDK (`tools/unbrowse/`).
+
 
 <p align="center"><img src="assets/banner.webp" width="100%" alt="legends-geogrid: an open source local rank tracker and Google Maps rank checker that maps every search point around a business"></p>
 

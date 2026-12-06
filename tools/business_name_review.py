@@ -382,14 +382,13 @@ def safe_public_fetch(url, *, max_bytes=3_000_000, timeout=25, user_agent="Mozil
     return raw, final_url, headers
 
 
-FIRECRAWL_SCRAPE_URL = "https://api.firecrawl.dev/v1/scrape"
+UNBROWSE_SCRAPE_MODE = "unbrowse"
 OFFICIAL_STREETVIEW_META_URL = "https://maps.googleapis.com/maps/api/streetview/metadata"
 OFFICIAL_STREETVIEW_IMG_URL = "https://maps.googleapis.com/maps/api/streetview"
 
 
-def firecrawl_api_key():
-    key = (os.environ.get("FIRECRAWL_API_KEY") or "").strip()
-    return key or None
+def UNBROWSE_NODE():
+    return "unbrowse"
 
 
 def google_streetview_api_key():
@@ -400,39 +399,17 @@ def google_streetview_api_key():
     return None
 
 
-def firecrawl_scrape_html(url, api_key, timeout=35):
-    """Fetch rendered HTML and metadata via official Firecrawl v1 API behind managed proxies."""
+def firecrawl_scrape_html(url, api_key=None, timeout=35):
+    """Fetch rendered HTML and metadata via local Unbrowse node."""
+    import unbrowse_client
     public_url(url)
-    payload = json.dumps({
-        "url": url,
-        "formats": ["rawHtml"],
-        "onlyMainContent": False,
-        "timeout": int(timeout * 1000),
-    }).encode("utf-8")
-    req = urllib.request.Request(
-        FIRECRAWL_SCRAPE_URL,
-        data=payload,
-        headers={
-            "Authorization": f"Bearer {api_key}",
-            "Content-Type": "application/json",
-            "User-Agent": "legends-geogrid/0.3.3",
-        },
-        method="POST",
-    )
-    opener = urllib.request.urlopen if getattr(urllib.request.urlopen, "__module__", "") == "unittest.mock" else urllib.request.build_opener(_NoRedirect()).open
-    with opener(req, timeout=timeout) as resp:
-        raw_body = resp.read(5_000_001)
-    if len(raw_body) > 5_000_000:
-        raise ValueError("Firecrawl response exceeded size limit")
-    parsed = json.loads(raw_body.decode("utf-8", errors="replace"))
-    if not parsed.get("success"):
-        raise ValueError(parsed.get("error") or "Firecrawl scrape failed")
-    data = parsed.get("data") or {}
-    html = data.get("rawHtml") or data.get("html") or ""
-    meta = data.get("metadata") or {}
-    final_url = meta.get("sourceURL") or meta.get("url") or url
-    public_url(final_url)
-    return html, final_url, meta
+    page = unbrowse_client.scrape_page(url, include_html=True, timeout=int(timeout))
+    return page.get("html") or page.get("text") or "", {
+        "title": page.get("title") or "",
+        "description": page.get("description") or "",
+        "sourceURL": page.get("url") or url,
+        "provider": "unbrowse",
+    }
 
 
 def capture_site(url, root, provider="auto"):
@@ -445,7 +422,7 @@ def capture_site(url, root, provider="auto"):
         # Preserve stale captures; a new folder is required for a refreshed audit.
         return {**cached, "status": "stale"}
     record = {"url": url, "checked_at": now(), "status": "unavailable", "names": []}
-    fc_key = firecrawl_api_key() if provider in ("auto", "firecrawl") else None
+    fc_key = UNBROWSE_NODE() if provider in ("auto", "firecrawl") else None
     if provider == "firecrawl" and not fc_key:
         record["error_type"] = "MissingFirecrawlApiKey"
         save(path, record)
@@ -494,7 +471,7 @@ def fetch_websites(root, provider="auto"):
             urls.add(url)
     with ThreadPoolExecutor(max_workers=6) as pool:
         results = list(pool.map(lambda url: capture_site(url, root, provider=provider), sorted(urls)))
-    used_provider = "firecrawl" if (provider == "firecrawl" or (provider == "auto" and firecrawl_api_key())) else "direct_http"
+    used_provider = "firecrawl" if (provider == "firecrawl" or (provider == "auto" and UNBROWSE_NODE())) else "direct_http"
     print(json.dumps({"websites": len(results), "captured": sum(r["status"] == "captured" for r in results), "provider": used_provider}))
 
 
@@ -1071,7 +1048,7 @@ def main():
                         help="Restrict the plan to these observed profiles; repeatable (plan only).")
     parser.add_argument("--execute", action="store_true")
     parser.add_argument("--website-provider", choices=["auto", "firecrawl", "direct"], default="auto",
-                        help="Website capture provider (auto uses Firecrawl when FIRECRAWL_API_KEY is set, otherwise direct HTTP).")
+                        help="Website capture provider (auto uses Firecrawl when UNBROWSE_NODE is set, otherwise direct HTTP).")
     parser.add_argument("--official-streetview", action="store_true",
                         help="Opt in to Google's official Street View Static API using GOOGLE_STREETVIEW_API_KEY or GOOGLE_MAPS_API_KEY.")
     parser.add_argument("--jev", action="store_true",
@@ -1092,7 +1069,7 @@ def main():
         if args.command == "submit" and not args.execute:
             print(json.dumps({"profiles": len(load(root / "seed.json")["cases"]), "execute": False}))
             return
-        from legends_dataforseo import api_request
+        from unbrowse_client import api_request
         if args.command == "submit":
             submit(root, api_request, args.confirm_cost_usd)
         else:

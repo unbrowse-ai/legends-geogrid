@@ -2,7 +2,7 @@
 """Deterministic 7-stage Universal GeoGrid Keyword & Territory Planner (BYO open-core).
 
 Implements the full deterministic empirical pipeline with zero LLM guesswork and
-zero external server dependency (uses your own DataForSEO account via legends-dataforseo):
+zero external server dependency (uses your own DataForSEO account via unbrowse_client):
 - Stage 0: Subject intake, mode resolution, SSRF-pinned website service extraction, opposing rim probes
 - Stage 1: Deterministic candidate pool generation (K <= 20; excludes keywords_for_site / unfiltered keyword_ideas)
 - Stage 2: 3-pin Google Maps competitive fingerprinting (adaptive [0.30, 0.60] fast-path vs full 3-pin deep)
@@ -1649,7 +1649,7 @@ class BudgetCeilingError(RuntimeError):
 
 
 class DfsByoTransport:
-    """Thin BYO DataForSEO transport delegating exclusively to legends_dataforseo.api_request."""
+    """Thin BYO DataForSEO transport delegating exclusively to unbrowse_client.api_request."""
 
     def __init__(
         self,
@@ -1678,7 +1678,7 @@ class DfsByoTransport:
                 f"Advisory budget ceiling ${self.max_cost_usd:.4f} reached before {endpoint} "
                 f"(spent ${self.spent_usd:.4f}, next est ${estimated_usd:.4f})."
             )
-        from legends_dataforseo import api_request
+        from unbrowse_client import api_request
 
         resp = api_request(
             endpoint,
@@ -1918,7 +1918,7 @@ def run_geogrid_plan(
             "estimate": estimate,
             "next_step": (
                 f"Re-run with --execute --confirm-cost-usd {estimate['worst_case_ceiling_usd']:.4f} "
-                "using your BYO DataForSEO credentials (DATAFORSEO_LOGIN / DATAFORSEO_PASSWORD)."
+                "using your BYO DataForSEO credentials (UNBROWSE_AGENT_TOKEN / UNBROWSE_AGENT_TOKEN)."
             ),
         }
 

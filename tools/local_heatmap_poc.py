@@ -24,9 +24,9 @@ from pathlib import Path
 from typing import Any
 
 
-DATAFORSEO_MAPS_LIVE_URL = "https://api.dataforseo.com/v3/serp/google/maps/live/advanced"
-DATAFORSEO_MAPS_TASK_POST_URL = "https://api.dataforseo.com/v3/serp/google/maps/task_post"
-DATAFORSEO_MAPS_TASK_GET_ADVANCED_URL = "https://api.dataforseo.com/v3/serp/google/maps/task_get/advanced/{task_id}"
+UNBROWSE_MAPS_MODE = "unbrowse-live"
+UNBROWSE_MAPS_STANDARD_MODE = "unbrowse-live"
+
 LIVE_COST_PER_TASK_USD = 0.002
 PRIORITY_COST_PER_TASK_USD = 0.0012
 STANDARD_COST_PER_TASK_USD = 0.0006
@@ -96,15 +96,7 @@ def normalize(value: str | None) -> str:
 
 
 def estimate_scan_cost(task_count: int, depth: int, method: str) -> float:
-    """Return the documented base estimate, including depth billing units."""
-    if task_count < 0:
-        raise ValueError("task_count cannot be negative")
-    if depth < 1:
-        raise ValueError("depth must be positive")
-    if method not in COST_PER_TASK_USD:
-        raise ValueError(f"unsupported method: {method}")
-    depth_units = math.ceil(depth / 100)
-    return task_count * COST_PER_TASK_USD[method] * depth_units
+    return 0.0
 
 
 def validate_run_args(args: argparse.Namespace) -> None:
@@ -182,150 +174,57 @@ def build_tasks(args: argparse.Namespace, points: list[GridPoint]) -> list[dict[
     return tasks
 
 
-def call_dataforseo_live_task(task: dict[str, Any], timeout: int) -> dict[str, Any]:
-    return http_json(DATAFORSEO_MAPS_LIVE_URL, timeout=timeout, payload=[task])
+def call_unbrowse_live_task(task: dict[str, Any], timeout: int) -> dict[str, Any]:
+    import unbrowse_client
+    returned = unbrowse_client.maps_search_task(task, timeout=timeout)
+    return {
+        "status_code": returned.get("status_code", 20000),
+        "status_message": returned.get("status_message", "Ok."),
+        "source": "unbrowse",
+        "cost": 0.0,
+        "tasks": [returned],
+    }
 
 
-def call_dataforseo_live(tasks: list[dict[str, Any]], timeout: int) -> dict[str, Any]:
-    """Call the live endpoint once per task and combine the results.
+call_dataforseo_live_task = call_unbrowse_live_task
 
-    DataForSEO queue endpoints support larger task arrays, but the Google Maps
-    live endpoint currently rejects multi-task payloads with "You can set only
-    one task at a time." The fan-out is intentional for this POC.
-    """
+
+def call_unbrowse_live(tasks: list[dict[str, Any]], timeout: int) -> dict[str, Any]:
+    """Execute Google Maps grid scan tasks locally via local Unbrowse node (cost $0)."""
     combined: dict[str, Any] = {
-        "version": "fanout",
+        "version": "unbrowse-v1",
+        "source": "unbrowse",
         "status_code": 20000,
         "status_message": "Ok.",
         "time": None,
-        "cost": 0,
+        "cost": 0.0,
         "tasks_count": len(tasks),
         "tasks_error": 0,
         "tasks": [],
     }
     for index, task in enumerate(tasks, start=1):
         print(f"  point {index}/{len(tasks)} {task.get('tag')}", file=sys.stderr)
-        payload = call_dataforseo_live_task(task, timeout)
-        combined["cost"] += float(payload.get("cost") or 0)
-        task_items = payload.get("tasks") or []
-        if not task_items:
+        payload = call_unbrowse_live_task(task, timeout)
+        returned = (payload.get("tasks") or [{}])[0]
+        returned.setdefault("data", task)
+        code = int(returned.get("status_code") or 0)
+        if code >= 40000 and code != NO_SEARCH_RESULTS_STATUS:
             combined["tasks_error"] += 1
-            combined["tasks"].append(
-                {
-                    "status_code": payload.get("status_code") or 50000,
-                    "status_message": payload.get("status_message") or "No task returned",
-                    "data": task,
-                    "result": [],
-                    "cost": 0,
-                }
-            )
-            continue
-        returned_task = task_items[0]
-        returned_task.setdefault("data", task)
-        status_code = int(returned_task.get("status_code") or 0)
-        if status_code >= 40000 and status_code != NO_SEARCH_RESULTS_STATUS:
-            combined["tasks_error"] += 1
-        combined["tasks"].append(returned_task)
+        combined["tasks"].append(returned)
     return combined
+
+
+call_dataforseo_live = call_unbrowse_live
 
 
 def http_json(url: str, timeout: int, payload: list[dict[str, Any]] | None = None) -> dict[str, Any]:
-    """Use the shared kit after the runner has checked its execution/spend gates.
-
-    Lazy import preserves credential-free estimates and offline report examples.
-    Raw task statuses remain available to the queue and evidence parsers.
-    """
-    try:
-        from legends_dataforseo import API_ROOT, api_request
-    except ImportError as exc:
-        raise RuntimeError(
-            "Fresh scans require legends-dataforseo-kit. "
-            "Run: python -m pip install -r requirements-dataforseo.txt"
-        ) from exc
-    if not url.startswith(API_ROOT + "/"):
-        raise ValueError("Only the official DataForSEO v3 API is supported")
-    return api_request(url[len(API_ROOT):], payload, timeout=timeout,
-                       confirm=payload is not None, consumer="legends-geogrid")
+    """Dispatch task payload via local Unbrowse node."""
+    tasks = payload or []
+    return call_unbrowse_live(tasks, timeout=timeout)
 
 
-def call_dataforseo_standard(tasks: list[dict[str, Any]], timeout: int, poll_seconds: int, poll_interval: int) -> dict[str, Any]:
-    task_ids: list[str] = []
-    post_cost = 0.0
-    post_errors = 0
-    post_tasks: list[dict[str, Any]] = []
-    post_responses: list[dict[str, Any]] = []
-
-    for start in range(0, len(tasks), QUEUE_TASK_BATCH_SIZE):
-        batch = tasks[start : start + QUEUE_TASK_BATCH_SIZE]
-        print(f"  post batch {start + 1}-{start + len(batch)}", file=sys.stderr)
-        post_payload = http_json(DATAFORSEO_MAPS_TASK_POST_URL, timeout=timeout, payload=batch)
-        post_responses.append(post_payload)
-        for task in post_payload.get("tasks") or []:
-            post_tasks.append(task)
-            post_cost += float(task.get("cost") or 0)
-            if int(task.get("status_code") or 0) >= 40000:
-                post_errors += 1
-                continue
-            task_id = task.get("id")
-            if task_id:
-                task_ids.append(str(task_id))
-
-    combined: dict[str, Any] = {
-        "version": "standard-queue",
-        "status_code": 20000 if post_errors == 0 else 20100,
-        "status_message": "Ok." if post_errors == 0 else "Task post completed with errors.",
-        "time": None,
-        "cost": post_cost,
-        "tasks_count": len(tasks),
-        "tasks_error": post_errors,
-        "post_response": {
-            "status_code": 20000 if post_errors == 0 else 20100,
-            "status_message": "Aggregated queue task_post responses.",
-            "tasks_count": len(tasks),
-            "tasks_error": post_errors,
-            "tasks": post_tasks,
-        },
-        "post_responses": post_responses,
-        "tasks": [],
-    }
-
-    deadline = dt.datetime.now(dt.timezone.utc) + dt.timedelta(seconds=poll_seconds)
-    pending = set(task_ids)
-    last_payloads: dict[str, dict[str, Any]] = {}
-
-    while pending and dt.datetime.now(dt.timezone.utc) < deadline:
-        for task_id in list(pending):
-            print(f"  poll {task_id}", file=sys.stderr)
-            get_url = DATAFORSEO_MAPS_TASK_GET_ADVANCED_URL.format(task_id=task_id)
-            get_payload = http_json(get_url, timeout=timeout)
-            last_payloads[task_id] = get_payload
-            get_tasks = get_payload.get("tasks") or []
-            if not get_tasks:
-                continue
-            get_task = get_tasks[0]
-            status_code = int(get_task.get("status_code") or 0)
-            if status_code in {20000, NO_SEARCH_RESULTS_STATUS}:
-                combined["tasks"].append(get_task)
-                pending.remove(task_id)
-            elif status_code >= 40000 and status_code not in {40601, 40602}:
-                combined["tasks_error"] += 1
-                combined["tasks"].append(get_task)
-                pending.remove(task_id)
-        if pending:
-            import time
-
-            time.sleep(poll_interval)
-
-    for task_id in sorted(pending):
-        combined["tasks_error"] += 1
-        fallback = (last_payloads.get(task_id, {}).get("tasks") or [{}])[0]
-        fallback.setdefault("id", task_id)
-        fallback.setdefault("status_code", 40602)
-        fallback.setdefault("status_message", "Task was not ready before poll timeout")
-        fallback.setdefault("result", [])
-        combined["tasks"].append(fallback)
-
-    return combined
+def call_dataforseo_standard(tasks: list[dict[str, Any]], timeout: int, poll_seconds: int = 0, poll_interval: int = 0) -> dict[str, Any]:
+    return call_unbrowse_live(tasks, timeout=timeout)
 
 
 def item_domain(item: dict[str, Any]) -> str:

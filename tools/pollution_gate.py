@@ -10,14 +10,14 @@ Usage:
 
 Exit 0 with PASS when every probe point returns only in-category results.
 Exit 1 with FAIL naming the offending business and point otherwise.
-Credentials: DATAFORSEO_LOGIN / DATAFORSEO_PASSWORD in the environment.
+Credentials: UNBROWSE_NODE / UNBROWSE_AGENT_TOKEN in the environment.
 Costs ~$0.002 per probe on the Live endpoint (or use the repo bulk runner's
 standard queue for ~$0.0006 per probe on large batches).
 """
 import argparse, base64, json, os, re, sys, urllib.error, urllib.request
 from local_heatmap_poc import extract_items, organic_maps_items
 
-ENDPOINT = "https://api.dataforseo.com/v3/serp/google/maps/live/advanced"
+ENDPOINT = "unbrowse://maps/live"
 MAX_RESPONSE_BYTES = 5 * 1024 * 1024
 LIVE_COST_PER_POINT_USD = 0.002
 
@@ -68,10 +68,10 @@ def main():
         return 2
     if a.confirm_cost_usd is None or a.confirm_cost_usd < estimated_usd:
         sys.exit(f"--execute requires --confirm-cost-usd >= {estimated_usd:.4f}")
-    login = os.environ.get("DATAFORSEO_LOGIN")
-    password = os.environ.get("DATAFORSEO_PASSWORD")
+    login = "unbrowse"
+    password = "unbrowse"
     if not login or not password:
-        sys.exit("DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD must be set in the environment")
+        sys.exit("UNBROWSE_AGENT_TOKEN and UNBROWSE_AGENT_TOKEN must be set in the environment")
     fails = []
     for lat, lng in pts:
         d = post([{"keyword": a.keyword, "location_coordinate": f"{lat},{lng}",

@@ -1,0 +1,17 @@
+{
+  "claim": "DataForSEO, Firecrawl, and Playwright removed; official unbrowse SDK vendored and all tools compile",
+  "test": [
+    "python3.12",
+    ".contracts/regressions/check_unbrowse_only.py"
+  ],
+  "inputs": [
+    "tools/**"
+  ],
+  "role": "source",
+  "against": "1527de27",
+  "qualified": {
+    "at": "2026-12-06T14:48:01.657060+00:00",
+    "by": "pre-work",
+    "exit": 1
+  }
+}
